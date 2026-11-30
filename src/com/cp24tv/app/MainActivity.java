@@ -23,8 +23,10 @@ import android.widget.FrameLayout;
  * Single-purpose Android TV app: opens straight into the CP24 live stream, full screen.
  *
  * Remote controls:
- *   OK / Center  -> tap the middle of the player (play / pause / unmute)
- *   Back         -> exit the app
+ *   Arrows       -> show the player controls and move a highlight between buttons
+ *   OK / Center  -> press the highlighted button, or play / pause if none is highlighted
+ *   Play/Pause   -> play / pause
+ *   Back         -> close a player menu / hide the highlight, otherwise exit the app
  */
 public class MainActivity extends Activity {
 
@@ -34,24 +36,8 @@ public class MainActivity extends Activity {
     // Sent as the Referer, matching how the player is embedded on cp24.com.
     private static final String REFERER = "https://www.cp24.com/";
 
-    // The CP24 embed is configured to never autoplay, so once the page loads this
-    // script blacks out the page background and presses the player's Play button
-    // until the video is actually running (or 90 seconds pass).
-    private static final String AUTOPLAY_JS =
-            "(function(){"
-            + "if(window.__cp24auto)return;window.__cp24auto=1;"
-            + "var s=document.createElement('style');"
-            + "s.textContent='html,body{background:#000!important;margin:0;overflow:hidden}';"
-            + "document.head.appendChild(s);"
-            + "var start=Date.now(),last=0;"
-            + "var t=setInterval(function(){"
-            + " var v=document.querySelector('video');"
-            + " if(v&&!v.paused&&v.currentTime>0){clearInterval(t);return;}"
-            + " if(Date.now()-start>90000){clearInterval(t);return;}"
-            + " var b=document.querySelector('button[aria-label=\"Play\"]');"
-            + " if(b&&b.offsetWidth>0&&Date.now()-last>3000){last=Date.now();b.click();}"
-            + "},500);"
-            + "})();";
+    // assets/player.js: auto-play plus remote-control navigation of the player's buttons.
+    private String playerJs = "";
 
     private FrameLayout root;
     private WebView web;
@@ -65,6 +51,18 @@ public class MainActivity extends Activity {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+
+        try {
+            java.io.InputStream in = getAssets().open("player.js");
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            int n;
+            while ((n = in.read(b)) > 0) buf.write(b, 0, n);
+            in.close();
+            playerJs = buf.toString("UTF-8");
+        } catch (java.io.IOException e) {
+            playerJs = "";
+        }
 
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -95,7 +93,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                view.evaluateJavascript(AUTOPLAY_JS, null);
+                view.evaluateJavascript(playerJs, null);
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -165,30 +163,55 @@ public class MainActivity extends Activity {
         up.recycle();
     }
 
+    /** Calls window.__cp24.<fn>(arg) in the page; runs fallback if the page didn't handle it. */
+    private void callPlayer(String call, final Runnable fallback) {
+        if (web == null || customView != null) { if (fallback != null) fallback.run(); return; }
+        web.evaluateJavascript("(window.__cp24 ? window.__cp24." + call + " : 'none')",
+                new android.webkit.ValueCallback<String>() {
+                    @Override public void onReceiveValue(String result) {
+                        if (fallback != null && (result == null || !result.contains("handled"))) {
+                            fallback.run();
+                        }
+                    }
+                });
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            switch (code) {
-                case KeyEvent.KEYCODE_DPAD_CENTER:
-                case KeyEvent.KEYCODE_ENTER:
-                case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                    tapCenter();
-                    return true;
-                case KeyEvent.KEYCODE_BACK:
-                    finish();
-                    return true;
-            }
-        } else if (event.getAction() == KeyEvent.ACTION_UP) {
-            switch (code) {
-                case KeyEvent.KEYCODE_DPAD_CENTER:
-                case KeyEvent.KEYCODE_ENTER:
-                case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                case KeyEvent.KEYCODE_BACK:
-                    return true;
-            }
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        switch (code) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (down) {
+                    String dir = code == KeyEvent.KEYCODE_DPAD_UP ? "up"
+                            : code == KeyEvent.KEYCODE_DPAD_DOWN ? "down"
+                            : code == KeyEvent.KEYCODE_DPAD_LEFT ? "left" : "right";
+                    callPlayer("nav('" + dir + "')", null);
+                }
+                return true;
+
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                // Presses the highlighted player button, or play/pause if none is highlighted.
+                if (down && event.getRepeatCount() == 0) {
+                    callPlayer("ok()", new Runnable() { @Override public void run() { tapCenter(); } });
+                }
+                return true;
+
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                if (down && event.getRepeatCount() == 0) tapCenter();
+                return true;
+
+            case KeyEvent.KEYCODE_BACK:
+                // Closes a player menu / leaves button navigation first, then exits the app.
+                if (down && event.getRepeatCount() == 0) {
+                    callPlayer("back()", new Runnable() { @Override public void run() { finish(); } });
+                }
+                return true;
         }
         return super.dispatchKeyEvent(event);
     }

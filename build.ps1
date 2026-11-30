@@ -23,7 +23,7 @@ Invoke-Step aapt2 @('compile','--dir',"$root\res",'-o',"$out\res.zip")
 Write-Host '2/6 Linking'
 Invoke-Step aapt2 @('link','-o',"$out\unsigned.apk",'-I',$androidJar,'--manifest',"$root\AndroidManifest.xml",
   '--java',"$out\gen",'--min-sdk-version','21','--target-sdk-version','34',
-  '--version-code','3','--version-name','1.2',"$out\res.zip")
+  '--version-code','6','--version-name','1.5','-A',"$root\assets","$out\res.zip")
 Write-Host '3/6 Compiling Java'
 $src = @(Get-ChildItem "$root\src","$out\gen" -Recurse -Filter *.java | ForEach-Object FullName)
 Invoke-Step javac (@('-source','8','-target','8','-nowarn','-Xlint:-options','-bootclasspath',$androidJar,'-d',"$out\classes") + $src)
