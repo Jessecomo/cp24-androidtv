@@ -1,0 +1,12 @@
+# Signing key: never publish (anyone with it could sign updates that install over the app)
+*.keystore
+*.jks
+
+# Downloaded JDK / Android SDK
+.tools/
+
+# Build output (APKs are attached to GitHub Releases instead)
+build/
+share/
+*.apk
+*.idsig
